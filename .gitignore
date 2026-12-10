@@ -1,0 +1,6 @@
+__pycache__/
+build/
+dist/
+models/
+data/bible.db
+*.spec
