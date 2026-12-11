@@ -13,6 +13,21 @@ thing thou thy to unto up us was we were what when which who will with ye you yo
 going how just like may more now other over than this those very would about know look""".split())
 
 
+# Words that mean the same across Bible versions and everyday preaching.
+SIMILAR = [g.split() for g in (
+    "you thee thou ye yourself", "your thy thine yours", "everything everythings", "anything nothing",
+    "worry anxious careful cares troubled", "strength strong strengthen strengtheneth power",
+    "lean depend rely", "give gave giveth given gives", "love loved loveth loves charity", "only begotten",
+    "perish destruction die", "everlasting eternal forever", "believe believeth believes faith",
+    "afraid fear fearful dismayed", "help helper", "forgive forgiven pardon", "heal healed healeth healing",
+    "request requests desires", "plans thoughts purpose", "prosper prosperity peace welfare",
+    "boldly confidence", "weary tired labour", "burdened heavy laden weighted", "rest comfort",
+    "new renew renewed", "wait hope trust", "enemy adversary devil", "righteous upright just",
+    "can able", "need needs", "supply provide", "through by", "who which", "shall will",
+)]
+CANON = {stem_word: group[0] for group in SIMILAR for stem_word in group}
+
+
 def words(text):
     return re.findall(r"[a-z]+", text.lower().replace("'", "").replace("’", ""))
 
@@ -23,6 +38,10 @@ def stem(w):
             w = w[:-len(suf)]
             break
     return w[:-1] if w.endswith("e") and len(w) > 3 else w
+
+
+def meaning(w):
+    return CANON.get(w) or stem(w)
 
 
 class Bible:
@@ -88,6 +107,27 @@ class Bible:
         hits = [Ref(*r) for r in exact]
         hits += [Ref(b, c, v) for _, b, c, v, _ in self._candidates(ws)]
         return list(dict.fromkeys(hits))[:limit]
+
+    def match_similar(self, spoken):
+        """Same idea in different words -> (Ref, score) or None. Only ever a suggestion."""
+        ws = words(spoken)[-30:]
+        said = {meaning(w) for w in ws if w not in STOP}
+        if len(said) < 4:
+            return None
+        extra = [s for w in ws if w not in STOP and w in CANON for g in SIMILAR if w in g for s in g]
+        best = None
+        for _, book, chapter, verse, text in self._candidates(ws, 150) + self._candidates(extra, 150):
+            content = {meaning(w): w for w in words(text) if w not in STOP}
+            common = said & content.keys()
+            if len(common) < 4:
+                continue
+            rare = sum(self._weight(content[s]) for s in common)
+            share = len(common) / len(said)
+            if share >= 0.55 and rare >= 13:
+                score = share + rare / 100
+                if not best or score > best[1]:
+                    best = (Ref(book, chapter, verse), score)
+        return best
 
     def match_quote(self, spoken):
         """Best verse for a stretch of speech -> (Ref, score 0..1, 'high'|'maybe') or None."""

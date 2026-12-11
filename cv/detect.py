@@ -41,6 +41,10 @@ class Detector:
                 hit = self.bible.match_quote(joined if len(text.split()) < 8 else text)
                 if hit:
                     out.append(Detection(hit[0], "quote", hit[2] == "high"))
+                if not hit or hit[2] != "high":
+                    near = self.bible.match_similar(text)
+                    if near and not (hit and near[0] == hit[0]):
+                        out.append(Detection(near[0], "similar", False))
         self.tail = " ".join(text.split()[-14:])
         self.tail_time = now
         fresh = [d for d in out if now - self.seen.get(d.ref, -1e9) > self.REPEAT_SECONDS]

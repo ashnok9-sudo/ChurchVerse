@@ -1,6 +1,7 @@
 """Turn typed or spoken text into Bible references."""
 import re
 from dataclasses import dataclass
+from difflib import get_close_matches
 
 from .books import ALIASES, AMBIGUOUS, NAMES
 
@@ -90,6 +91,23 @@ def _match_book(tokens, i):
     return None, 0
 
 
+LONG_NAMES = [a for a in ALIASES if len(a) >= 6 and a.isalpha()]
+
+
+def _sounds_like(tokens, i):
+    """A misheard book name, accepted only when 'chapter N' or 'N verse M' follows."""
+    w = tokens[i]
+    rest = tokens[i + 1:i + 4]
+    clear = (len(rest) > 1 and rest[0] in CHAPTER_WORDS and rest[1].isdigit()) or \
+            (len(rest) > 2 and rest[0].isdigit() and rest[1] in VERSE_WORDS and rest[2].isdigit())
+    if not clear or len(w) < 5 or not w.isalpha():
+        return None, 0
+    if i and tokens[i - 1] in ("1", "2", "3"):
+        return None, 0
+    close = get_close_matches(w, LONG_NAMES, n=1, cutoff=0.78)
+    return (ALIASES[close[0]], 1) if close else (None, 0)
+
+
 def _num(tokens, i):
     if i < len(tokens) and tokens[i].isdigit():
         return int(tokens[i])
@@ -102,6 +120,8 @@ def find_refs(text, bible, typed=False):
     found, i = [], 0
     while i < len(t):
         book, n = _match_book(t, i)
+        if not book and not typed:
+            book, n = _sounds_like(t, i)
         if not book:
             i += 1
             continue

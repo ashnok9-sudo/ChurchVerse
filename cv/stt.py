@@ -18,12 +18,12 @@ class Segmenter:
     """Energy-based phrase splitter with an adaptive noise floor."""
     BLOCK = RATE // 10
 
-    def __init__(self, max_seconds=9.0, silence=0.6):
+    def __init__(self, max_seconds=5.0, silence=0.4):
         self.max_blocks, self.quiet_blocks = int(max_seconds * 10), int(silence * 10)
         self.buf = np.zeros(0, np.float32)
         self.history = collections.deque(maxlen=100)  # last 10 s of loudness
         self.pre = collections.deque(maxlen=3)
-        self.seg, self.voiced, self.quiet = [], 0, 0
+        self.seg, self.loud, self.quiet = [], [], 0
 
     def feed(self, chunk):
         self.buf = np.concatenate([self.buf, chunk])
@@ -33,21 +33,31 @@ class Segmenter:
             rms = float(np.sqrt(np.mean(block ** 2)))
             self.history.append(rms)
             floor = float(np.percentile(self.history, 10))
-            loud = rms > max(0.004, min(floor * 3, 0.05))
+            loud = rms > max(0.002, min(floor * 2.5, 0.03))
             if not self.seg:
                 self.pre.append(block)
                 if loud:
-                    self.seg, self.voiced, self.quiet = list(self.pre), 1, 0
+                    self.seg = list(self.pre)
+                    self.loud = [False] * (len(self.seg) - 1) + [True]
+                    self.quiet = 0
+                    self.pre.clear()
                 continue
             self.seg.append(block)
-            self.voiced += loud
+            self.loud.append(loud)
             self.quiet = 0 if loud else self.quiet + 1
-            if self.quiet >= self.quiet_blocks or len(self.seg) >= self.max_blocks:
-                if self.voiced >= 4:
-                    out.append(np.concatenate(self.seg))
-                self.seg = []
-                self.pre.clear()
+            if self.quiet >= self.quiet_blocks:
+                self._emit(out, len(self.seg))
+            elif len(self.seg) >= self.max_blocks:
+                # No pause: cut at the softest moment near the end so words are not chopped in half.
+                start = len(self.seg) - 15
+                levels = [float(np.mean(b ** 2)) for b in self.seg[start:]]
+                self._emit(out, start + int(np.argmin(levels)) + 1)
         return out
+
+    def _emit(self, out, cut):
+        if sum(self.loud[:cut]) >= 4:
+            out.append(np.concatenate(self.seg[:cut]))
+        self.seg, self.loud = self.seg[cut:], self.loud[cut:]  # the remainder starts the next phrase
 
 
 def model_dir(root, name):
@@ -65,6 +75,9 @@ def load_model(root, name, threads=0):
 
 
 def transcribe(model, audio):
+    peak = float(np.abs(audio).max()) if len(audio) else 0.0
+    if 0.005 < peak < 0.5:  # boost a quiet feed
+        audio = audio * min(0.7 / peak, 20.0)
     segments, _ = model.transcribe(audio, language="en", beam_size=1, temperature=0.0, vad_filter=True,
                                    condition_on_previous_text=False, initial_prompt=PROMPT, without_timestamps=True)
     keep = [s.text.strip() for s in segments if not (s.no_speech_prob > 0.6 or s.avg_logprob < -1.1)]
