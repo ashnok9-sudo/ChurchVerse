@@ -94,6 +94,18 @@ def _match_book(tokens, i):
 LONG_NAMES = [a for a in ALIASES if len(a) >= 6 and a.isalpha()]
 
 
+def _skeleton(w):
+    """Consonant skeleton: 'exodis', 'oxidus' and 'exodus' all become 'xds'."""
+    w = w.replace("ph", "f").replace("ck", "k")
+    return re.sub(r"(.)\1+", r"\1", re.sub(r"[aeiouyhw]", "", w))
+
+
+_SKEL = {}
+for _a in LONG_NAMES:
+    _SKEL.setdefault(_skeleton(_a), set()).add(ALIASES[_a])
+_SKEL = {k: next(iter(v)) for k, v in _SKEL.items() if len(v) == 1 and len(k) >= 3}
+
+
 def _sounds_like(tokens, i):
     """A misheard book name, accepted only when 'chapter N' or 'N verse M' follows."""
     w = tokens[i]
@@ -105,7 +117,10 @@ def _sounds_like(tokens, i):
     if i and tokens[i - 1] in ("1", "2", "3"):
         return None, 0
     close = get_close_matches(w, LONG_NAMES, n=1, cutoff=0.78)
-    return (ALIASES[close[0]], 1) if close else (None, 0)
+    if close:
+        return ALIASES[close[0]], 1
+    book = _SKEL.get(_skeleton(w))
+    return (book, 1) if book else (None, 0)
 
 
 def _num(tokens, i):

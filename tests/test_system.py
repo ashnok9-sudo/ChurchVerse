@@ -85,5 +85,13 @@ def test_segmenter_splits_on_pause():
     tone = 0.2 * np.sin(np.linspace(0, 2000, RATE * 2)).astype(np.float32)
     phrases = []
     for part in (quiet, tone, quiet, tone, quiet):
-        phrases += seg.feed(part)
+        phrases += [a for _, a in seg.feed(part)]
     assert len(phrases) == 2 and all(2 * RATE <= len(p) <= 3 * RATE for p in phrases)
+
+
+def test_segmenter_nonstop_speech_loses_nothing():
+    seg = Segmenter()
+    tone = 0.2 * np.sin(np.linspace(0, 20000, RATE * 20)).astype(np.float32)
+    phrases = [a for _, a in seg.feed(tone) + seg.feed(np.zeros(RATE, np.float32))]
+    assert all(len(p) <= 5 * RATE for p in phrases)
+    assert sum(len(p) for p in phrases) >= 20 * RATE

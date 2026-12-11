@@ -1,7 +1,10 @@
-"""Cut live audio into phrases and transcribe them offline with faster-whisper (CPU, int8)."""
+"""Live speech-to-text, offline (faster-whisper, CPU, int8), with rolling partial results.
+
+While the pastor is still talking, the newest audio is re-transcribed every ~0.7 s so a reference is
+caught within about 2 seconds instead of waiting for a pause. Partial results are only acted on after two
+consecutive agreeing reads (see ui.handle_partial); the final result always has the last word."""
 import collections
 import os
-import queue
 import sys
 import threading
 import time
@@ -9,13 +12,15 @@ import time
 import numpy as np
 
 from .audio import RATE
+from .books import NAMES
 
 MODELS = ["tiny.en", "base.en"]
-PROMPT = "A church sermon quoting the Holy Bible: Genesis, Psalms, Isaiah, Matthew, Romans, Corinthians, chapter, verse."
+PROMPT = ("Pastor preaching from the Holy Bible. Scripture references such as Exodus 20 verse 3, John 3:16, "
+          "1 Corinthians 13. Books: " + ", ".join(NAMES) + ".")
 
 
 class Segmenter:
-    """Energy-based phrase splitter with an adaptive noise floor."""
+    """Energy-based phrase splitter with an adaptive noise floor. Yields (sequence number, audio)."""
     BLOCK = RATE // 10
 
     def __init__(self, max_seconds=5.0, silence=0.4):
@@ -24,8 +29,14 @@ class Segmenter:
         self.history = collections.deque(maxlen=100)  # last 10 s of loudness
         self.pre = collections.deque(maxlen=3)
         self.seg, self.loud, self.quiet = [], [], 0
+        self.seq = 0
+        self.lock = threading.Lock()
 
     def feed(self, chunk):
+        with self.lock:
+            return self._feed(chunk)
+
+    def _feed(self, chunk):
         self.buf = np.concatenate([self.buf, chunk])
         out = []
         while len(self.buf) >= self.BLOCK:
@@ -40,6 +51,7 @@ class Segmenter:
                     self.seg = list(self.pre)
                     self.loud = [False] * (len(self.seg) - 1) + [True]
                     self.quiet = 0
+                    self.seq += 1
                     self.pre.clear()
                 continue
             self.seg.append(block)
@@ -56,8 +68,17 @@ class Segmenter:
 
     def _emit(self, out, cut):
         if sum(self.loud[:cut]) >= 4:
-            out.append(np.concatenate(self.seg[:cut]))
+            out.append((self.seq, np.concatenate(self.seg[:cut])))
         self.seg, self.loud = self.seg[cut:], self.loud[cut:]  # the remainder starts the next phrase
+        if self.seg:
+            self.seq += 1
+
+    def peek(self):
+        """The phrase being spoken right now -> (sequence number, audio so far) or None."""
+        with self.lock:
+            if not self.seg or sum(self.loud) < 4:
+                return None
+            return self.seq, np.concatenate(self.seg)
 
 
 def model_dir(root, name):
@@ -96,35 +117,41 @@ def lower_priority():
 
 
 class Recognizer:
-    """start() loads the model in the background; callbacks arrive on the worker thread."""
+    """start() loads the model in the background; callbacks arrive on the worker thread.
 
-    def __init__(self, root, name, on_state, on_text):
+    on_text(text, started, lag, seq, partial)"""
+    MIN_PARTIAL, STEP, TOO_SLOW = 1.0, 0.7, 1.8   # seconds
+
+    def __init__(self, root, name, on_state, on_text, streaming=lambda: True, loader=None, decode=None):
         self.root, self.name, self.on_state, self.on_text = root, name, on_state, on_text
-        self.audio = queue.Queue()
+        self.streaming = streaming
+        self.loader, self.decode = loader or load_model, decode or transcribe
+        self.audio = collections.deque()
+        self.seg = Segmenter()
         self.phrases = collections.deque(maxlen=3)  # if the PC falls behind, drop the oldest
         self.stopped = threading.Event()
         threading.Thread(target=self._run, daemon=True).start()
 
     def feed(self, chunk):
-        self.audio.put(chunk)
+        self.audio.append(chunk)
 
     def stop(self):
         self.stopped.set()
 
     def _split(self):
-        seg = Segmenter()
         while not self.stopped.is_set():
             try:
-                chunk = self.audio.get(timeout=0.2)
-            except queue.Empty:
+                chunk = self.audio.popleft()
+            except IndexError:
+                time.sleep(0.02)
                 continue
-            for phrase in seg.feed(chunk):
-                self.phrases.append((time.monotonic(), phrase))
+            for seq, phrase in self.seg.feed(chunk):
+                self.phrases.append((time.monotonic(), seq, phrase))
 
     def _run(self):
         try:
             self.on_state("loading", f"Loading {self.name}…")
-            model = load_model(self.root, self.name)
+            model = self.loader(self.root, self.name)
         except Exception as e:
             self.on_state("error", str(e))
             return
@@ -132,15 +159,30 @@ class Recognizer:
             return
         threading.Thread(target=self._split, daemon=True).start()
         self.on_state("ready", "Listening")
+        last_seq, last_len, pause_until = None, 0, 0.0
         while not self.stopped.is_set():
-            if not self.phrases:
-                time.sleep(0.05)
-                continue
-            started, phrase = self.phrases.popleft()
             try:
-                text = transcribe(model, phrase)
+                if self.phrases:
+                    started, seq, phrase = self.phrases.popleft()
+                    text = self.decode(model, phrase)
+                    if text and not self.stopped.is_set():
+                        self.on_text(text, started, time.monotonic() - started, seq, False)
+                    continue
+                peeked = self.seg.peek() if self.streaming() and time.monotonic() >= pause_until else None
+                if peeked:
+                    seq, audio = peeked
+                    grown = len(audio) - (last_len if seq == last_seq else 0)
+                    if len(audio) >= self.MIN_PARTIAL * RATE and grown >= self.STEP * RATE:
+                        t0 = time.monotonic()
+                        text = self.decode(model, audio)
+                        last_seq, last_len = seq, len(audio)
+                        if time.monotonic() - t0 > self.TOO_SLOW:   # this PC is busy: protect Cubase / OBS
+                            pause_until = time.monotonic() + 10
+                            self.on_state("info", "Fast streaming paused for a moment (PC busy)")
+                        if text and not self.phrases and self.seg.seq == seq and not self.stopped.is_set():
+                            self.on_text(text, t0, 0.0, seq, True)
+                        continue
             except Exception as e:
                 self.on_state("error", f"Speech recognition failed: {e}")
                 return
-            if text and not self.stopped.is_set():
-                self.on_text(text, started, time.monotonic() - started)
+            time.sleep(0.03)

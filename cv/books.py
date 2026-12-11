@@ -15,6 +15,20 @@ _EXTRA = {
     66: "revelations,rev",
 }
 
+# What speech recognition tends to write for hard-to-hear books and accents.
+_MISHEARD = {
+    2: "exodis,exodas,exodes,exodos,exidus,exedus,exodous,exudus,oxidus,exit us,ex odus,ex o dus,x o dus,exo dus,"
+       "ex of us,x of us,ex a dus,exodus's,exo this",
+    3: "levitikus,leviticas,levitacus,lev it a cus,levitical,levitic us,leviticus's",
+    5: "deuteronomi,deuteronomee,deut ronomy,due teronomy,duty ronomy,deuter nomy,dueteronomy,deuteronomy's",
+    6: "joshuah,joshua's", 16: "nehemia,neh emiah,nehamiah,nehemiyah",
+    21: "ecclesiasties,eclesiastes,ecclesiaste,ecclesiastis,eccles", 24: "jeremia,jeramiah",
+    25: "lamentation", 26: "ezekial,ezekeil,ezeekiel,ezekiel's", 28: "hosia,hoshea",
+    31: "obadia,obediah,obadyah", 33: "mica,mika", 34: "nahoom,naum", 35: "habakuk,habacuc",
+    36: "zephania,sephaniah,zefaniah,zeph", 37: "hagai,haggi,hagi,haggia",
+    38: "zachariah,zecharia,zacharia,zekariah", 39: "malaki,malachy,malakai", 57: "philemen,filemon,phylemon",
+}
+
 # Everyday English words: a bare "<word> 5" is not enough to count as a reference.
 AMBIGUOUS = {4, 7, 18, 41, 44}  # Numbers, Judges, Job, Mark, Acts
 
@@ -24,7 +38,7 @@ def _aliases():
     for i, name in enumerate(NAMES, 1):
         low = name.lower()
         out[low] = i
-        for extra in filter(None, _EXTRA.get(i, "").split(",")):
+        for extra in filter(None, f"{_EXTRA.get(i, )},{_MISHEARD.get(i, )}".split(",")):
             out[extra] = i
         if low[0] in "123":  # "1 cor", "1 corinthian"
             rest = low[2:]
@@ -34,3 +48,13 @@ def _aliases():
 
 
 ALIASES = _aliases()
+
+
+def add_alias(phrase, book):
+    """Teach the app a spelling it keeps getting wrong. -> the stored key, or None if unusable."""
+    import re
+    key = " ".join(re.findall(r"[a-z0-9']+", phrase.lower()))
+    if not 1 <= book <= 66 or not 1 <= len(key.split()) <= 5 or not re.search(r"[a-z]{3}", key):
+        return None
+    ALIASES[key] = book
+    return key

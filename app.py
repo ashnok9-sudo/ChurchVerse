@@ -29,6 +29,13 @@ def selftest(report, wav=None):
         app = QApplication([])
         Window(ROOT, bible, Settings(), start_services=False).close()
         lines.append("window ok")
+        from cv.semantic import Semantic
+        sem = Semantic.load(ROOT, bible)
+        lines.append(f"meaning search: {'ready' if sem else 'not installed in this build'}")
+        if sem:
+            sem.threshold = 0.0
+            sem.trace = lambda m: lines.append("  " + m)
+            sem.best("God loved the world so much that he gave his one and only Son")
         speech = None
         if wav:
             import soxr

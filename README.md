@@ -10,7 +10,9 @@ GitHub's free Windows computers build the app for you.
    - Nothing there? The `.github` folder did not upload. Press **Add file → Create new file**, type the name
      `.github/workflows/build.yml`, paste the contents of that file from your unzipped folder, and commit.
 5. Click the finished run (green tick) and download **ChurchVerse-Windows** at the bottom.
-6. Unzip it somewhere permanent (e.g. `C:\ChurchVerse`) and double-click **ChurchVerse.exe**.
+6. (Easier) Download **ChurchVerse-Installer** instead and run `ChurchVerse-Setup.exe`. It installs the app, adds a
+   desktop shortcut and opens the firewall for private networks. If that download is missing, use the next line.
+   Otherwise unzip **ChurchVerse-Windows** somewhere permanent (e.g. `C:\ChurchVerse`) and double-click **ChurchVerse.exe**.
    Keep the whole folder together. A desktop shortcut is fine.
    - "Windows protected your PC": **More info → Run anyway** (the app is not code-signed).
    - Firewall question: **Allow** on **Private** networks.
@@ -27,22 +29,38 @@ After the download, the app needs no internet.
 ## Part 3: Sunday use (Windows PC)
 1. **Audio input:** pick one and watch the green bar. For Sessionwire pick `To SW`; for VB-Cable pick `CABLE Output`.
    Try the `[WASAPI]` entry first. For multi-channel drivers, choose the channel carrying the pastor's mic.
-   A driver that only offers ASIO will not be listed: route it from Cubase into VB-Cable.
-   Send speech only (no band) to this input for the best accuracy.
+   Send the pastor's mic only (no band) for the best accuracy.
 2. **FreeShow** should turn green by itself. If not, press **Set manually…** and enter the Ubuntu PC's IP.
-3. Press **Activate AI**. Start with `base.en`; if "AI Heard" runs behind, switch to `tiny.en`.
+3. Press **Activate AI**. Start with `base.en`; if the pill says "behind", switch to `tiny.en`.
 
 Keys: `/` search · `→` `←` next / previous · `Backspace` blackout · `Esc` leave a text box.
+
+### New in version 2
+- **Fast streaming:** references appear within about 2 seconds, while he is still speaking. If your PC gets busy
+  it pauses this for 10 seconds by itself to protect Cubase and OBS. Untick **Fast streaming** to turn it off.
+- **Follow the reader:** put a verse on screen, then when he reads the passage aloud the screen moves to the verse
+  he is reading. It also works when he reads from a different Bible version (KJV / ASV / BBE words).
+- **Voice commands:** he can say **"read the next verse"**, **"previous verse"**, **"go back one verse"** or
+  **"take it down"** / **"clear the screen"**. They only work as a short sentence of their own, so
+  "in the next verse he says…" does nothing.
+- **Meaning search:** suggests verses by *meaning*, even when he quotes a modern version. Suggestions only,
+  never put on screen automatically. If it suggests too much, or too little, tell Claude; it can be tuned.
+- **Transcript** panel shows what the AI heard, plus every voice command.
+- **Teach a word…** If the AI keeps writing a book wrongly (for example "exit us" for Exodus), look in the
+  Transcript, press **Teach a word…**, type what it wrote and choose the book. It remembers.
+- **Copy report** copies a diagnostic report (settings, recent activity). Paste it to Claude when something is
+  wrong. It contains the recent words heard on this PC, so check it before sharing.
 
 ### What goes on screen automatically
 - **Auto-References:** a clearly spoken reference with a verse. A chapter alone only fills the queue.
 - **Auto-Quotes:** a quote that matches strongly. Weaker matches wait under Suggestions for your click.
-- Untick both to approve everything yourself.
+- While **Follow the reader** is on and a verse is showing, quote matching will not jump elsewhere, but a
+  newly spoken reference still works.
+- Untick them to approve everything yourself.
 
 ### Bible translations
 The Primary / Secondary selectors (KJV, BBE, ASV) control this app and its browser views.
-**FreeShow shows whichever Bible is selected in FreeShow.** For two translations there, select a two-Bible
-collection in FreeShow.
+**FreeShow shows whichever Bible is selected in FreeShow.**
 
 ### Optional browser views
 | View | Address |
@@ -51,11 +69,10 @@ collection in FreeShow.
 | Main TV + announcements | `http://churchverse.local:8765/tv` |
 | Stage display + alerts | `http://churchverse.local:8765/stage` |
 
-Announcements and stage alerts appear on these views, not inside FreeShow.
 If `.local` does not open on a device, use the Windows PC's IP address instead.
 Anyone on the same Wi-Fi can open these pages, so keep the Wi-Fi password to the team.
 
 ## Limits to know
-- Quote detection matches wording. A loose retelling in different words may be missed.
+- Quote detection works on wording and meaning, not magic: a loose retelling can still be missed.
 - Strong accents, echo and music lower accuracy. Rehearse with a recording of your pastor first.
-- Settings are saved in `%APPDATA%\ChurchVerse\settings.json`.
+- Settings and the activity log are saved in `%APPDATA%\ChurchVerse`.
