@@ -42,10 +42,10 @@ def test_busy_pc_pauses_streaming():
     got, states = [], []
 
     def slow(m, a):
-        time.sleep(2.0)
+        time.sleep(4.2)
         return "slow"
     rec = Recognizer("", "fake", lambda s, m: states.append(s), lambda *a: got.append(a),
                      loader=lambda r, n: "m", decode=slow)
-    speak(rec, 5.0)
+    speak(rec, 7.0)
     rec.stop()
     assert "info" in states and len([g for g in got if g[4]]) <= 2

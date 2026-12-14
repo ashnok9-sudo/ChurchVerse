@@ -120,7 +120,7 @@ class Recognizer:
     """start() loads the model in the background; callbacks arrive on the worker thread.
 
     on_text(text, started, lag, seq, partial)"""
-    MIN_PARTIAL, STEP, TOO_SLOW = 1.0, 0.7, 1.8   # seconds
+    MIN_PARTIAL, STEP, TOO_SLOW, REST = 1.0, 0.7, 4.0, 6.0   # seconds
 
     def __init__(self, root, name, on_state, on_text, streaming=lambda: True, loader=None, decode=None):
         self.root, self.name, self.on_state, self.on_text = root, name, on_state, on_text
@@ -146,6 +146,8 @@ class Recognizer:
                 time.sleep(0.02)
                 continue
             for seq, phrase in self.seg.feed(chunk):
+                if len(self.phrases) == self.phrases.maxlen:
+                    self.on_state("info", "PC is behind, so some speech was skipped. Close other programs or untick Fast streaming")
                 self.phrases.append((time.monotonic(), seq, phrase))
 
     def _run(self):
@@ -159,7 +161,7 @@ class Recognizer:
             return
         threading.Thread(target=self._split, daemon=True).start()
         self.on_state("ready", "Listening")
-        last_seq, last_len, pause_until = None, 0, 0.0
+        last_seq, last_len, pause_until, cost = None, 0, 0.0, 0.0
         while not self.stopped.is_set():
             try:
                 if self.phrases:
@@ -172,13 +174,16 @@ class Recognizer:
                 if peeked:
                     seq, audio = peeked
                     grown = len(audio) - (last_len if seq == last_seq else 0)
-                    if len(audio) >= self.MIN_PARTIAL * RATE and grown >= self.STEP * RATE:
+                    # A slower PC (or a fast talker) gets fewer live guesses, so these never use more than ~40% of the CPU.
+                    step = max(self.STEP, 1.5 * cost)
+                    if len(audio) >= self.MIN_PARTIAL * RATE and grown >= step * RATE:
                         t0 = time.monotonic()
                         text = self.decode(model, audio)
+                        cost = time.monotonic() - t0
                         last_seq, last_len = seq, len(audio)
-                        if time.monotonic() - t0 > self.TOO_SLOW:   # this PC is busy: protect Cubase / OBS
-                            pause_until = time.monotonic() + 10
-                            self.on_state("info", "Fast streaming paused for a moment (PC busy)")
+                        if cost > self.TOO_SLOW:   # this PC is really struggling: rest, to protect Cubase / OBS
+                            pause_until = time.monotonic() + self.REST
+                            self.on_state("info", "Fast streaming is resting for a few seconds (PC busy). Still listening")
                         if text and not self.phrases and self.seg.seq == seq and not self.stopped.is_set():
                             self.on_text(text, t0, 0.0, seq, True)
                         continue

@@ -35,6 +35,20 @@ After the download, the app needs no internet.
 
 Keys: `/` search · `→` `←` next / previous · `Backspace` blackout · `Esc` leave a text box.
 
+### New in version 2.1
+- **Hold (don't go live):** the button under **Activate AI**. With **HOLD ON** the AI still listens and fills
+  **Suggestions** (marked 🔒), but nothing goes on screen by itself: no auto-references, no auto-quotes, no
+  follow-the-reader, no voice commands. Click a suggestion to show it. Switch it off at any time. Use it for a
+  rehearsal, or whenever you want to watch the AI without trusting it yet.
+- **Verses are recognised from their first words:** "For God so loved" is enough for John 3:16. The AI no longer waits
+  for the sentence to finish. It only acts when those words belong to one verse in the whole Bible. Words from the
+  middle of a verse need to be longer before they count, and weaker matches stay under Suggestions.
+- **Meaning suggestions appear while he is still speaking**, not only after a pause (still suggestions only).
+- **Fast streaming adapts:** on a slower PC it takes fewer live guesses instead of stopping, and its message is now calm
+  ("resting for a few seconds"). If speech is really being skipped, the pill says so.
+- **Input check:** if the chosen input looks like a built-in or room microphone, a warning appears. For church, use the
+  soundboard feed with the pastor's mic only. A room microphone also hears the band and echo.
+
 ### New in version 2
 - **Fast streaming:** references appear within about 2 seconds, while he is still speaking. If your PC gets busy
   it pauses this for 10 seconds by itself to protect Cubase and OBS. Untick **Fast streaming** to turn it off.

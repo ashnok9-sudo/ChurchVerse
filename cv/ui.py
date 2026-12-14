@@ -36,6 +36,7 @@ QPushButton:pressed { background: #2e3b5e; }
 QPushButton#ai { background: #16a34a; border: 0; font-weight: 600; padding: 8px 18px; }
 QPushButton#ai:hover { background: #22c55e; }
 QPushButton#ai[on="true"] { background: #d97706; }
+QPushButton#hold:checked { background: #b45309; border: 0; font-weight: 700; color: #ffffff; padding: 5px 14px; }
 QPushButton#black { background: #dc2626; border: 0; font-weight: 700; padding: 8px 18px; }
 QPushButton#black:hover { background: #ef4444; }
 QListWidget { background: #0f1730; border: 1px solid #243049; border-radius: 8px; padding: 4px; outline: 0; }
@@ -80,6 +81,11 @@ def _row(*widgets, spacing=8):
         else:
             box.addWidget(w)
     return box
+
+
+def _room_mic(label):
+    label = label.lower()
+    return any(k in label for k in ("microphone array", "built-in", "internal mic", "smart sound", "webcam", "stereo mix"))
 
 
 def _group(title, widget):
@@ -196,6 +202,16 @@ class Window(QMainWindow):
         self.meter.setFixedSize(160, 16)
         self.audio_note = QLabel("")
         self.audio_note.setObjectName("note")
+        self.hold_button = QPushButton()
+        self.hold_button.setObjectName("hold")
+        self.hold_button.setCheckable(True)
+        self.hold_button.setFocusPolicy(Qt.NoFocus)
+        self.hold_button.setChecked(bool(self.s["hold"]))
+        self.hold_button.setToolTip(
+            "ON: the AI listens and suggests, but nothing goes on screen by itself. Click a suggestion to show it.\n"
+            "OFF: the AI can put verses on screen (as set by Auto-References, Auto-Quotes, Follow the reader and Voice commands).")
+        self._hold_text()
+        self.hold_button.toggled.connect(self._hold_changed)
         self.ai_pill = self._pill("● AI off")
         self.ai_button = self._button("▶  Activate AI", self.toggle_ai, "ai")
         brand = QLabel("ChurchVerse")
@@ -204,7 +220,7 @@ class Window(QMainWindow):
                          self.meter, self._button("⟳", lambda: self._load_devices(rescan=True), tip="Rescan inputs"),
                          None, self.ai_pill, self.ai_button,
                          self._button("■  Blackout  (Backspace)", self.blackout, "black")))
-        v.addLayout(_row(self.audio_note, None))
+        v.addLayout(_row(self.audio_note, None, self.hold_button))
 
         trans = self.bible.translations
         self.primary = self._combo(trans, self.s["primary"], self._translation_changed)
@@ -317,7 +333,11 @@ class Window(QMainWindow):
         channel = channel if 0 <= channel <= count else 0
         self.channel_box.setCurrentIndex(channel)
         try:
-            self.audio_note.setText(f"Input open: {self.capture.open(dev, channel)}. Watch the green bar for sound.")
+            note = f"Input open: {self.capture.open(dev, channel)}. Watch the green bar for sound."
+            if _room_mic(dev["label"]):
+                note += ("   ⚠ This looks like a built-in / room microphone: in church it also hears the band and echo. "
+                         "Use the soundboard feed with the pastor's mic only.")
+            self.audio_note.setText(note)
         except Exception as e:
             self.audio_note.setText(f"⚠ {e}")
         if save:
@@ -367,6 +387,21 @@ class Window(QMainWindow):
         self._set_pill(self.ai_pill, "● AI off", "idle")
         self.heard.setText("AI Heard: — (stopped)")
 
+    def _hold_text(self):
+        on = self.hold_button.isChecked()
+        self.hold_button.setText("🔒  HOLD ON: AI will not go live" if on else "🔓  Hold off: AI can go live")
+
+    def _hold_changed(self, on):
+        self.s.set(hold=bool(on))
+        self._hold_text()
+        self._event("🔒 HOLD is ON: the AI only suggests; nothing goes on screen by itself" if on
+                    else "🔓 Hold is OFF: the AI can put verses on screen again", "event")
+        if self.recognizer:
+            self._set_pill(self.ai_pill, self._listening(), "ok")
+
+    def _listening(self, lag=None):
+        return "● Listening" + (f" · {lag:.1f}s" if lag is not None else "") + (" · HOLD" if self.s["hold"] else "")
+
     def _ai_button(self, on):
         self.ai_button.setText("■  Stop AI" if on else "▶  Activate AI")
         self.ai_button.setProperty("on", "true" if on else "false")
@@ -387,9 +422,10 @@ class Window(QMainWindow):
             self._set_pill(self.ai_pill, "● AI error", "bad")
             self.rec.write("error", message)
         elif state == "ready":
-            self._set_pill(self.ai_pill, "● Listening", "ok")
+            self._set_pill(self.ai_pill, self._listening(), "ok")
             self.heard.setText("AI Heard: listening…")
         else:
+            self.rec.write("ai", message)
             self._set_pill(self.ai_pill, f"● {message}", "warn")
 
     def _on_ai_text(self, sid, text, started, lag, seq, partial):
@@ -399,9 +435,10 @@ class Window(QMainWindow):
             self.heard.setText(f"AI Heard: {text} …")
             self.handle_partial(text, started, seq)
             return
-        slow = f"   ⚠ {lag:.0f}s behind: try tiny.en" if lag > 6 else ""
+        advice = "close other programs or untick Fast streaming" if self.s["model"] == "tiny.en" else "try tiny.en"
+        slow = f"   ⚠ {lag:.0f}s behind: {advice}" if lag > 6 else ""
         self.heard.setText(f"AI Heard: {text}{slow}")
-        self._set_pill(self.ai_pill, f"● Listening · {lag:.1f}s", "warn" if lag > 6 else "ok")
+        self._set_pill(self.ai_pill, self._listening(lag), "warn" if lag > 6 else "ok")
         self._event(text, "heard")
         self.handle_speech(text, started)
 
@@ -416,7 +453,7 @@ class Window(QMainWindow):
         follow = self.follower.check(text, self.live) if self.s["follow"] and self.live else None
         # While he reads along, quote matching must not jump elsewhere; explicit references still work.
         feed = self.detector.feed if commit else self.detector.peek
-        dets = feed(text, current=self.context, now=now, quotes=follow is None, semantic=commit)
+        dets = feed(text, current=self.context, now=now, quotes=follow is None, semantic=True)
         plan = [("det", d) for d in dets]
         if follow and follow[0] == "advance" and not any(d.kind == "reference" for d in dets):
             plan.append(("follow", follow[1]))
@@ -450,27 +487,41 @@ class Window(QMainWindow):
                 if now - self._cmd_at < 2.5:
                     continue
                 self._cmd_at = now
+                if self.s["hold"]:
+                    self._event(f"🔒 Hold: heard “{commands.LABELS[payload]}” but did nothing", "event")
+                    continue
                 self._event(f"🎙 Voice command: {commands.LABELS[payload]}", "event")
                 {"next": lambda: self.step(1), "prev": lambda: self.step(-1), "clear": self.blackout}[payload]()
             elif kind == "follow":
+                if self.s["hold"]:
+                    self._suggest(payload, f"🔒 reader is here: {self._line(payload)}")
+                    continue
                 self._event(f"📖 Following the reader → {payload.label()}", "event")
                 self.project(payload, record=False)
             else:
                 d = payload
                 if mark:
                     self.detector.mark([d], now)
-                self.rec.write(d.kind, d.ref.label())
+                hold = self.s["hold"]
                 auto = d.sure and self.s["auto_refs" if d.kind == "reference" else "auto_quotes"]
                 if started <= self.blackout_at:   # spoken before the operator pressed Blackout
                     auto = False
-                if auto and d.ref.verse:
+                self.rec.write(d.kind, d.ref.label() + (" (held)" if hold and auto else ""))
+                if auto and not d.ref.verse:
+                    self.open_chapter(d.ref)      # only fills the queue; nothing goes on screen
+                elif auto and not hold:
                     self.project(d.ref)
-                elif auto:
-                    self.open_chapter(d.ref)
                 else:
-                    self._add(self.suggestions, d.ref, f"{d.kind}: {self._line(d.ref)}", top=True)
-                    while self.suggestions.count() > 30:
-                        self.suggestions.takeItem(30)
+                    self._suggest(d.ref, ("🔒 " if auto else "") + f"{d.kind}: {self._line(d.ref)}")
+
+    def _suggest(self, ref, label):
+        """Add to the Suggestions list (newest on top), skipping an exact repeat of the top entry."""
+        top = self.suggestions.item(0)
+        if top is not None and top.text() == label and top.data(Qt.UserRole) == (ref.book, ref.chapter, ref.verse, ref.end):
+            return
+        self._add(self.suggestions, ref, label, top=True)
+        while self.suggestions.count() > 30:
+            self.suggestions.takeItem(30)
 
     def _event(self, text, kind="heard"):
         if kind != "heard":
@@ -643,7 +694,7 @@ class Window(QMainWindow):
         d = self.devices[self.device_box.currentIndex()] if 0 <= self.device_box.currentIndex() < len(self.devices) else None
         head = [f"ChurchVerse {__version__}", platform.platform(), f"CPU threads: {os.cpu_count()}",
                 f"AI model: {self.s['model']}   streaming: {self.s['streaming']}   follow: {self.s['follow']}   "
-                f"voice commands: {self.s['voice_cmds']}",
+                f"voice commands: {self.s['voice_cmds']}   hold: {self.s['hold']}",
                 f"Meaning search: {'ready' if self._semantic else 'not available'}",
                 f"Audio input: {d['label'] if d else 'none'}   level now: {self.meter.value()}%",
                 f"FreeShow: {self.fs_label.text()}"]

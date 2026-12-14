@@ -41,6 +41,11 @@ class Detector:
             return out
         phrase = joined if len(text.split()) < 8 else text
         hit = self.bible.match_quote(phrase)
+        if not hit or hit[2] != "high":
+            # A verse is recognised from its opening words, without waiting for the sentence to finish.
+            early = self.bible.match_opening(phrase)
+            if early and (not hit or early[2] == "high"):
+                hit = early
         if hit:
             out.append(Detection(hit[0], "quote", hit[2] == "high"))
         if not hit or hit[2] != "high":

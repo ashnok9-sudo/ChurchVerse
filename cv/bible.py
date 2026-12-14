@@ -60,6 +60,7 @@ class Bible:
             self.chapters[b] = max(c, self.chapters.get(b, 0))
         self.total = self._q("SELECT COUNT(*) FROM verses")[0][0]
         self._df = {}
+        self._phrases = {}
 
     def _q(self, sql, args=()):
         with self.lock:
@@ -129,6 +130,41 @@ class Bible:
                     best = (Ref(book, chapter, verse), score)
         return best
 
+    def _phrase_hit(self, gram):
+        """Do these consecutive words occur in exactly ONE verse (any translation)? -> (Ref, position in verse) or None."""
+        key = " ".join(gram)
+        if key in self._phrases:
+            return self._phrases[key]
+        rows = self._q("SELECT v.book, v.chapter, v.verse, v.text FROM fts JOIN verses v ON v.id = fts.rowid "
+                       "WHERE fts MATCH ? LIMIT 12", ('"' + key + '"',))
+        found = None
+        if rows and len({r[:3] for r in rows}) == 1:
+            found = (Ref(*rows[0][:3]), min(_find(words(r[3]), gram) for r in rows))
+        if len(self._phrases) > 3000:
+            self._phrases.clear()
+        self._phrases[key] = found
+        return found
+
+    def match_opening(self, spoken):
+        """Recognise a verse from just its first few words, long before the sentence is finished.
+        'for God so loved' is enough: if those words appear in exactly one verse of the whole Bible, that is the verse.
+        Words that open a verse are trusted for automatic display; a run from the middle of a verse needs to be longer.
+        -> (Ref, score 0..1, 'high'|'maybe') or None"""
+        ws = words(spoken)[-12:]
+        for n in (8, 7, 6, 5, 4):                      # longest first
+            for end in range(len(ws), n - 1, -1):      # newest words first
+                gram = ws[end - n:end]
+                content = [w for w in gram if w not in STOP and len(w) > 2]
+                if len(content) < (2 if n == 4 else 1) or not all(self._freq(w) for w in content):
+                    continue                           # nothing distinctive in these words
+                hit = self._phrase_hit(gram)
+                if hit:
+                    ref, at = hit
+                    opening = at <= 2                  # the speaker is starting the verse from its beginning
+                    level = "high" if opening or n >= 6 else "maybe"
+                    return ref, min(1.0, 0.5 + 0.06 * n + (0.1 if opening else 0.0)), level
+        return None
+
     def match_quote(self, spoken):
         """Best verse for a stretch of speech -> (Ref, score 0..1, 'high'|'maybe') or None."""
         ws = words(spoken)[-40:]
@@ -185,3 +221,12 @@ def _longest_run(a, b):
                     best, start = cur[j], j - cur[j]
         prev = cur
     return best, start
+
+
+def _find(hay, needle):
+    """Index where the word list `needle` starts inside `hay` (99 if it cannot be located)."""
+    n = len(needle)
+    for i in range(len(hay) - n + 1):
+        if hay[i:i + n] == needle:
+            return i
+    return 99

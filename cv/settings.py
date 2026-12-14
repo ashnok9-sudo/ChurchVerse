@@ -6,7 +6,7 @@ DEFAULTS = {
     "audio_device": "", "audio_channel": 0, "model": "base.en", "primary": "KJV", "secondary": "",
     "auto_refs": True, "auto_quotes": True, "sync": True, "host": "", "port": 5506,
     "password": "", "scripture_id": "", "follow": True, "voice_cmds": True, "streaming": True,
-    "semantic": True, "semantic_threshold": 0.66, "aliases": {},
+    "semantic": True, "semantic_threshold": 0.66, "aliases": {}, "hold": False,
 }
 
 
